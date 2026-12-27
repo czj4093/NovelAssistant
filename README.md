@@ -20,6 +20,7 @@ NovelAssistant/
 ├── settings.gradle
 ├── build.gradle
 ├── gradle.properties
+├── .github/workflows/android.yml
 ├── app/
 │   ├── build.gradle
 │   ├── proguard-rules.pro
@@ -35,26 +36,20 @@ NovelAssistant/
 │           ├── values/colors.xml
 │           ├── drawable/ic_launcher_foreground.xml
 │           └── mipmap-anydpi-v26/ic_launcher.xml
-└── gradle/wrapper/
+└── gradle/            # 预留 wrapper 位置，当前未提交
 ```
 
 ## 构建
 
-环境：JDK 11、Android SDK Platform 28、Build-Tools 28.0.3、Gradle 6.7.1、AGP 4.2.2、Kotlin 1.5.31。
+**构建不在本机执行，全部交给 GitHub Actions。**
 
-仓库里没有提交 Gradle Wrapper（gradle-wrapper.jar 是二进制文件，由本机生成更可靠）。首次构建二选一：
+工具链：AGP 8.5.2、Gradle 8.7、Kotlin 1.9.24、JDK 17、compileSdk 34、minSdk 26、targetSdk 34。
 
-- 用 IDE 打开项目根目录，让它自动生成 wrapper 并同步
-- 或本机装好 Gradle 6.7.1 后，在该目录执行 `gradle wrapper`，之后就能用 `gradlew.bat assembleDebug`
+工作流 `.github/workflows/android.yml`：push 到 `main`、PR、或手动触发时，在 `ubuntu-latest` 上装 JDK 17 和 Gradle 8.7，跑 `gradle assembleDebug`，把 APK 作为 artifact `NovelAssistant-debug` 上传。
 
-```bat
-gradle wrapper
-gradlew.bat assembleDebug
-```
+取 APK：仓库 **Actions** → 选对应的运行 → 页面底部 **Artifacts** → 下载 `NovelAssistant-debug`，解压即得 `app-debug.apk`。
 
-APK 输出：`app\build\outputs\apk\debug\app-debug.apk`
-
-`local.properties` 里的 `sdk.dir` 是本机路径，已被 git 忽略，换机器需自己生成（或用 `ANDROID_HOME` 环境变量）。
+仓库没有提交 Gradle Wrapper，CI 直接用官方 Gradle 发行包，不依赖本地环境。若要用 Android Studio 本地打开调试，IDE 会自动生成 wrapper 并同步；`local.properties` 被 git 忽略，需本机自行生成或用 `ANDROID_HOME`。
 
 ## 已知限制
 
