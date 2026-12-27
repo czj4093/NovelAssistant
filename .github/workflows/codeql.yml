@@ -18,7 +18,7 @@ jobs:
   analyze:
     name: Analyze (${{ matrix.language }})
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
 
     permissions:
       actions: read
@@ -31,8 +31,8 @@ jobs:
       matrix:
         include:
           - language: java-kotlin
-            # 代码量小、无外部依赖，用免构建模式即可完成抽取
-            build-mode: none
+            # 纯 Kotlin 工程必须走真实构建，CodeQL 才能抽取到调用图
+            build-mode: manual
 
     steps:
       - name: Checkout
@@ -44,6 +44,13 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Install Gradle 8.7
+        run: |
+          set -e
+          curl -sSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.7-bin.zip
+          unzip -q /tmp/gradle.zip -d "$HOME/gradle-dist"
+          echo "$HOME/gradle-dist/gradle-8.7/bin" >> "$GITHUB_PATH"
+
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v3
         with:
@@ -51,6 +58,19 @@ jobs:
           build-mode: ${{ matrix.build-mode }}
           # 安全规则 + 代码质量规则
           queries: security-and-quality
+
+      - name: Build under CodeQL tracing
+        run: |
+          set -o pipefail
+          LOG="$RUNNER_TEMP/codeql-build.log"
+          if ! gradle assembleDebug --no-daemon --stacktrace > "$LOG" 2>&1; then
+            echo "===== CodeQL 追踪下的构建失败 ====="
+            grep -nE "^e: |FAILURE:|What went wrong|Caused by|Could not|A problem occurred|error:|> Task .* FAILED|Unresolved|Execution failed" "$LOG" \
+              | tail -n 30 | while IFS= read -r line; do echo "::error::$line"; done
+            tail -n 60 "$LOG"
+            exit 1
+          fi
+          tail -n 15 "$LOG"
 
       - name: Perform CodeQL analysis
         uses: github/codeql-action/analyze@v3
