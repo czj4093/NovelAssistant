@@ -4,12 +4,13 @@ plugins {
 }
 
 // 签名材料由 CI 注入（GitHub Secrets -> 环境变量）；本地不配置时退化为普通构建。
-def keyStorePath = System.getenv("KEYSTORE_FILE")
-def keyStorePassword = System.getenv("KEYSTORE_PASSWORD") ?: "novelassistant2026"
-def keyAlias = System.getenv("KEY_ALIAS") ?: "novelassistant"
-def keyPassword = System.getenv("KEY_PASSWORD") ?: keyStorePassword
+// 变量名不能与 DSL 方法同名（keyAlias/storePassword...），否则 Groovy 会把 "keyAlias keyAlias" 解析成 String.call()
+def signStoreFile = System.getenv("KEYSTORE_FILE")
+def signStorePassword = System.getenv("KEYSTORE_PASSWORD") ?: "novelassistant2026"
+def signKeyAlias = System.getenv("KEY_ALIAS") ?: "novelassistant"
+def signKeyPassword = System.getenv("KEY_PASSWORD") ?: signStorePassword
 
-def hasSigning = keyStorePath != null && !keyStorePath.trim().isEmpty()
+def hasSigning = signStoreFile != null && !signStoreFile.trim().isEmpty()
 
 // 先算成局部变量再传给 DSL：命令表达式里直接接 ?: 会被 Groovy 拆成 versionName(null)
 def buildVersionCode = (System.getenv("VERSION_CODE") ?: "1").toInteger()
@@ -30,10 +31,10 @@ android {
     signingConfigs {
         release {
             if (hasSigning) {
-                storeFile file(keyStorePath)
-                storePassword keyStorePassword
-                keyAlias keyAlias
-                keyPassword keyPassword
+                storeFile file(signStoreFile)
+                storePassword signStorePassword
+                keyAlias signKeyAlias
+                keyPassword signKeyPassword
             }
         }
     }
