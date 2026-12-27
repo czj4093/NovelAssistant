@@ -59,11 +59,33 @@ jobs:
 
       - name: Build release APK
         if: steps.signing.outputs.enabled == 'true'
-        run: gradle assembleRelease --no-daemon --stacktrace
+        run: |
+          set -o pipefail
+          LOG="$RUNNER_TEMP/build.log"
+          if ! gradle assembleRelease --no-daemon --stacktrace > "$LOG" 2>&1; then
+            echo "===== 构建失败，错误摘要 ====="
+            grep -nE "^e: |FAILURE:|What went wrong|Caused by|Could not|A problem occurred|error:|> Task .* FAILED|Unresolved|Execution failed" "$LOG" \
+              | tail -n 40 | while IFS= read -r line; do echo "::error::$line"; done
+            echo "----- 日志尾部 -----"
+            tail -n 60 "$LOG"
+            exit 1
+          fi
+          tail -n 15 "$LOG"
 
       - name: Build debug APK
         if: steps.signing.outputs.enabled != 'true'
-        run: gradle assembleDebug --no-daemon --stacktrace
+        run: |
+          set -o pipefail
+          LOG="$RUNNER_TEMP/build.log"
+          if ! gradle assembleDebug --no-daemon --stacktrace > "$LOG" 2>&1; then
+            echo "===== 构建失败，错误摘要 ====="
+            grep -nE "^e: |FAILURE:|What went wrong|Caused by|Could not|A problem occurred|error:|> Task .* FAILED|Unresolved|Execution failed" "$LOG" \
+              | tail -n 40 | while IFS= read -r line; do echo "::error::$line"; done
+            echo "----- 日志尾部 -----"
+            tail -n 60 "$LOG"
+            exit 1
+          fi
+          tail -n 15 "$LOG"
 
       # 打印签名证书指纹，便于和本地密钥库比对是否同一个 key
       - name: Verify APK signature
