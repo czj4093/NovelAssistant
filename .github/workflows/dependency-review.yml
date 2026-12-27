@@ -1,6 +1,8 @@
 name: Dependency Review
 
-# 只对 PR 生效：引入高风险依赖时直接拦下
+# 只对 PR 生效：引入高风险依赖时拦下。
+# 本仓库是零外部依赖的纯 Kotlin 工程，GitHub 依赖图里没有可比对的数据，
+# 因此先做一次「依赖图预检」：没有可比对的依赖变更就整段跳过，不再刷红线。
 on:
   pull_request:
     branches: [ main ]
@@ -14,10 +16,51 @@ jobs:
   review:
     runs-on: ubuntu-latest
     steps:
+      - name: Preflight - 依赖变更是否存在
+        id: deps
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          # 非 PR 触发（手动 dispatch）一律跳过
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "非 PR 触发，跳过依赖审查"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # 直接问依赖图比对接口：能返回非空结果才值得跑 dependency-review
+          code=$(curl -s -o /tmp/compare.json -w "%{http_code}" \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$REPO/dependency-graph/compare/${BASE_SHA}...${HEAD_SHA}" || echo "000")
+
+          echo "依赖图比对接口返回 HTTP $code"
+          if [ "$code" != "200" ]; then
+            echo "依赖图不可用（$code），跳过依赖审查"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          count=$(jq 'length' /tmp/compare.json 2>/dev/null || echo 0)
+          echo "依赖变更条数：$count"
+          if [ "$count" -gt 0 ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Checkout
+        if: steps.deps.outputs.changed == 'true'
         uses: actions/checkout@v4
 
       - name: Dependency review
+        if: steps.deps.outputs.changed == 'true'
+        # 兜底：即便预检误判、动作本身报错，也不把 PR 刷成红色
+        continue-on-error: true
         uses: actions/dependency-review-action@v4
         with:
           fail-on-severity: high

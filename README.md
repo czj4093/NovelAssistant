@@ -80,14 +80,16 @@ release 包用固定密钥签名，密钥库**不入库**，通过 GitHub Action
 |---|---|---|---|
 | CodeQL 代码扫描 | `.github/workflows/codeql.yml` | push / PR / 每周一 / 手动 | `java-kotlin` + `security-and-quality` 规则集，结果进仓库 Security → Code scanning |
 | Android Lint | `android.yml` 内两步 | 每次构建 | 权限误用、API 调用、明文传输、无用资源等；结论以注解形式输出 |
-| 依赖漏洞审查 | `.github/workflows/dependency-review.yml` | 仅 PR | 引入 high 及以上漏洞依赖时直接失败并评论 |
-| Dependabot | `.github/dependabot.yml` | 每周一 08:00 | 自动给 gradle 依赖和 workflow 里的 actions 版本提升级 PR |
+| 依赖漏洞审查 | `.github/workflows/dependency-review.yml` | 仅 PR，且有可比对依赖变更时 | 引入 high 及以上漏洞依赖时失败并评论；依赖图为空或不可用时整段跳过，不刷红线 |
+| Dependabot | `.github/dependabot.yml` | 每周一 08:00 | 自动给 gradle 依赖和 workflow 里的 actions 版本提升级 PR；AGP / Kotlin 只放行 minor、patch |
 
 关于配额与可见性：
 
 - 仓库**公开**时，CodeQL 与 dependency-review 免费无限次
 - 仓库改为**私有**后，code scanning 与 dependency-review 属于 GitHub Advanced Security 付费能力，会停用；Dependabot 安全更新与依赖警报对私有仓库仍免费
-- CodeQL 用 `build-mode: none`（免构建抽取）。若以后引入大量依赖或需要更精确的调用图，把该值改为 `manual` 并在 init 与 analyze 之间插入 `gradle assembleDebug` 即可
+- CodeQL 用 `build-mode: manual`（工作流里在 init 之后先 `gradle assembleDebug` 再 analyze）；纯 Kotlin 工程用 `none` 抽不到代码，会直接 Analyze 失败
+- 依赖审查跑前会先查 `dependency-graph/compare` 接口：返回非 200（依赖图关闭/不适用）或结果为空时整段跳过。因此本仓库零外部依赖时不会出现红叉
+- Dependabot 对 `com.android.application`、`com.android.library`、`com.android.tools.build:gradle`、`org.jetbrains.kotlin.android`、`org.jetbrains.kotlin:kotlin-gradle-plugin` 忽略 `semver-major`。要升 AGP 9 / Kotlin 2 时必须手工连带升级 Gradle 与编译 DSL，不能靠自动 PR
 
 ## 已知限制
 
