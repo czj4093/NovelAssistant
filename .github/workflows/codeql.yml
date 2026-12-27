@@ -52,7 +52,7 @@ jobs:
           echo "$HOME/gradle-dist/gradle-8.14.3/bin" >> "$GITHUB_PATH"
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@v3
+        uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
@@ -73,7 +73,7 @@ jobs:
           tail -n 15 "$LOG"
 
       - name: Perform CodeQL analysis
-        uses: github/codeql-action/analyze@v3
+        uses: github/codeql-action/analyze@v4
         with:
           category: /language:${{ matrix.language }}
           upload: always
