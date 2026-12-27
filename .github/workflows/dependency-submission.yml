@@ -8,6 +8,12 @@ on:
     branches: [ main ]
     paths-ignore:
       - '**.md'
+  # PR 也要提交：依赖审查比对的是 base 与 head 两个提交的快照，
+  # head 没有快照就会 404，整段被跳过。
+  pull_request:
+    branches: [ main ]
+    paths-ignore:
+      - '**.md'
   workflow_dispatch:
 
 permissions:
@@ -17,6 +23,8 @@ jobs:
   submit:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # fork 来的 PR 拿不到写权限，提交必失败，直接跳过
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
 
     steps:
       - name: Checkout
