@@ -61,7 +61,7 @@ jobs:
         if: steps.deps.outputs.changed == 'true'
         # 兜底：即便预检误判、动作本身报错，也不把 PR 刷成红色
         continue-on-error: true
-        uses: actions/dependency-review-action@v4
+        uses: actions/dependency-review-action@v5
         with:
           fail-on-severity: high
           comment-summary-in-pr: on-failure
