@@ -110,3 +110,27 @@ jobs:
             app/build/outputs/apk/release/*.apk
             app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+      # Android Lint：静态检查（权限、API 误用、内存泄露、明文传输等）
+      - name: Android Lint
+        if: always()
+        run: |
+          set -o pipefail
+          LOG="$RUNNER_TEMP/lint.log"
+          gradle :app:lintRelease --no-daemon --continue > "$LOG" 2>&1 || true
+          grep -nE "^\s*[0-9]+ error|^\s*[0-9]+ warning|Lint found|abortOnError" "$LOG" | tail -n 20 || true
+          tail -n 40 "$LOG"
+
+      # 把 lint 结论打成注解，失败时可从 API 直接读到
+      - name: Report lint summary
+        if: always()
+        run: |
+          REPORT=$(ls app/build/reports/lint-results-release.txt 2>/dev/null | head -n1)
+          if [ -z "$REPORT" ]; then
+            echo "::warning::未生成 lint 文本报告"
+            exit 0
+          fi
+          grep -E "^(Error|Warning): |^[0-9]+ errors?, [0-9]+ warnings?" "$REPORT" | head -n 20 \
+            | while IFS= read -r line; do echo "::notice::lint $line"; done
+          echo "----- lint 报告尾部 -----"
+          tail -n 25 "$REPORT"
