@@ -1,0 +1,37 @@
+name: Dependency Submission
+
+# 把 Gradle 真实依赖（AGP、Kotlin、androidx 等）提交给 GitHub 依赖图。
+# 没有这一步，GitHub 只认得 workflow 里 uses: 的 action，
+# 依赖审查就看不到 build.gradle 里的任何依赖变化。
+on:
+  push:
+    branches: [ main ]
+    paths-ignore:
+      - '**.md'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  submit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Submit Gradle dependency graph
+        uses: gradle/actions/dependency-submission@v4
+        with:
+          # 本仓库不提交 Gradle Wrapper，直接指定发行版版本
+          gradle-version: "8.14.3"
+          cache-disabled: true
+          additional-arguments: "--no-daemon"
