@@ -54,7 +54,7 @@ NovelAssistant/
 
 release 包用固定密钥签名，密钥库**不入库**，通过 GitHub Actions Secret 注入。
 
-- Secret 名：`NOVELASSISTANTKEYSTOREBASE64`（工作流同时兼容 `KEYSTORE_BASE64`，先读前者再读后者，最后才回退 `vars.KEYSTORE_BASE64`），值为 release 密钥库（PKCS12）的 base64
+- Secret 名：`NOVELASSISTANTKEYSTOREBASE64`，值为 release 密钥库（PKCS12）的 base64
 - 工作流把它还原成临时 `.jks`，通过环境变量 `KEYSTORE_FILE` 交给 Gradle，并顺带把 `VERSION_CODE` 设为 `github.run_number`、`VERSION_NAME` 设为 `1.0.<run_number>`
 - 未配置该 Secret 时自动退回 `assembleDebug`，主干照常出包
 - Groovy DSL 注意：签名参数用 `signStoreFile` / `signKeyAlias` 这类前缀变量，不能与 `keyAlias`、`storePassword` 等 DSL 方法同名，否则会被解析成 `String.call()`
