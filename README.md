@@ -50,9 +50,9 @@ NovelAssistant/
 
 **构建不在本机执行，全部交给 GitHub Actions。**
 
-工具链：AGP 8.5.2、Gradle 8.7、Kotlin 1.9.24、JDK 17、compileSdk 34、minSdk 26、targetSdk 34。
+工具链：AGP 8.5.2、Gradle 8.14.3、Kotlin 1.9.24、JDK 17、compileSdk 34、minSdk 26、targetSdk 34。
 
-工作流 `.github/workflows/android.yml`：push 到 `main`、PR、或手动触发时，在 `ubuntu-latest` 上装 JDK 17 和 Gradle 8.7，然后构建并上传 APK 作为 artifact `NovelAssistant-apk`。
+工作流 `.github/workflows/android.yml`：push 到 `main`、PR、或手动触发时，在 `ubuntu-latest` 上装 JDK 17 和 Gradle 8.14.3，然后构建并上传 APK 作为 artifact `NovelAssistant-apk`。
 
 ## 签名
 

@@ -25,13 +25,13 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Install Gradle 8.7
+      - name: Install Gradle 8.14.3
         run: |
           set -e
-          curl -sSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.7-bin.zip
+          curl -sSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.14.3-bin.zip
           unzip -q /tmp/gradle.zip -d "$HOME/gradle-dist"
-          echo "$HOME/gradle-dist/gradle-8.7/bin" >> "$GITHUB_PATH"
-          "$HOME/gradle-dist/gradle-8.7/bin/gradle" --version
+          echo "$HOME/gradle-dist/gradle-8.14.3/bin" >> "$GITHUB_PATH"
+          "$HOME/gradle-dist/gradle-8.14.3/bin/gradle" --version
 
       # 从 Secrets 还原签名密钥库；未配置时退回 debug 包，保证主干始终可构建
       - name: Prepare signing key
