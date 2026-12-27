@@ -11,6 +11,10 @@ def keyPassword = System.getenv("KEY_PASSWORD") ?: keyStorePassword
 
 def hasSigning = keyStorePath != null && !keyStorePath.trim().isEmpty()
 
+// 先算成局部变量再传给 DSL：命令表达式里直接接 ?: 会被 Groovy 拆成 versionName(null)
+def buildVersionCode = (System.getenv("VERSION_CODE") ?: "1").toInteger()
+def buildVersionName = System.getenv("VERSION_NAME") ?: "1.0"
+
 android {
     namespace 'com.novelassistant.app'
     compileSdk 34
@@ -19,8 +23,8 @@ android {
         applicationId "com.novelassistant.app"
         minSdk 26
         targetSdk 34
-        versionCode (System.getenv("VERSION_CODE") ?: "1").toInteger()
-        versionName System.getenv("VERSION_NAME") ?: "1.0"
+        versionCode buildVersionCode
+        versionName buildVersionName
     }
 
     signingConfigs {
