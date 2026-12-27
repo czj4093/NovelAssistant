@@ -38,8 +38,9 @@ NovelAssistant/
 │           ├── values/colors.xml
 │           ├── drawable/ic_launcher_foreground.xml
 │           └── mipmap-anydpi-v26/ic_launcher.xml
-└── gradle/            # 预留 wrapper 位置，当前未提交
 ```
+
+（不使用 Gradle Wrapper，CI 直接调用官方发行包。）
 
 ## 构建
 
@@ -47,9 +48,22 @@ NovelAssistant/
 
 工具链：AGP 8.5.2、Gradle 8.7、Kotlin 1.9.24、JDK 17、compileSdk 34、minSdk 26、targetSdk 34。
 
-工作流 `.github/workflows/android.yml`：push 到 `main`、PR、或手动触发时，在 `ubuntu-latest` 上装 JDK 17 和 Gradle 8.7，跑 `gradle assembleDebug`，把 APK 作为 artifact `NovelAssistant-debug` 上传。
+工作流 `.github/workflows/android.yml`：push 到 `main`、PR、或手动触发时，在 `ubuntu-latest` 上装 JDK 17 和 Gradle 8.7，然后构建并上传 APK 作为 artifact `NovelAssistant-apk`。
 
-取 APK：仓库 **Actions** → 选对应的运行 → 页面底部 **Artifacts** → 下载 `NovelAssistant-debug`，解压即得 `app-debug.apk`。
+## 签名
+
+release 包用固定密钥签名，密钥库**不入库**，通过 GitHub Actions Secret 注入。
+
+- Secret 名：`KEYSTORE_BASE64`，值为 release 密钥库（PKCS12）的 base64
+- 工作流把它还原成临时 `.jks`，通过环境变量 `KEYSTORE_FILE` 交给 Gradle，并顺带把 `VERSION_CODE` 设为 `github.run_number`、`VERSION_NAME` 设为 `1.0.<run_number>`
+- 未配置该 Secret 时自动退回 `assembleDebug`，主干照常出包
+- 本地密钥库位置：`E:\doubao\.keys\novelassistant-release.jks`（alias `novelassistant`）
+- 证书 SHA-256：`A7:E6:4E:7E:97:3A:22:C7:24:4D:4E:64:00:C4:1E:8F:F6:B3:E8:5C:FE:2D:A5:CE:85:B3:47:01:11:94:D2:ED`
+- CI 的 “Verify APK signature” 步骤会在日志里打印实际签名证书指纹，可用来核对是否同一把钥匙
+
+**密钥库丢了就无法给已装应用做覆盖升级**（签名不一致会安装失败，需先卸载）。请把 `E:\doubao\.keys\novelassistant-release.jks` 连同密码 `novelassistant2026` 备份到本机仓库之外。
+
+取 APK：仓库 **Actions** → 选对应运行 → 页面底部 **Artifacts** → 下载 `NovelAssistant-apk`，解压得 `app-release.apk`。
 
 仓库没有提交 Gradle Wrapper，CI 直接用官方 Gradle 发行包，不依赖本地环境。若要用 Android Studio 本地打开调试，IDE 会自动生成 wrapper 并同步；`local.properties` 被 git 忽略，需本机自行生成或用 `ANDROID_HOME`。
 

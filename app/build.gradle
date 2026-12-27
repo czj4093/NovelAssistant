@@ -3,6 +3,14 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
+// 签名材料由 CI 注入（GitHub Secrets -> 环境变量）；本地不配置时退化为普通构建。
+def keyStorePath = System.getenv("KEYSTORE_FILE")
+def keyStorePassword = System.getenv("KEYSTORE_PASSWORD") ?: "novelassistant2026"
+def keyAlias = System.getenv("KEY_ALIAS") ?: "novelassistant"
+def keyPassword = System.getenv("KEY_PASSWORD") ?: keyStorePassword
+
+def hasSigning = keyStorePath != null && !keyStorePath.trim().isEmpty()
+
 android {
     namespace 'com.novelassistant.app'
     compileSdk 34
@@ -11,14 +19,28 @@ android {
         applicationId "com.novelassistant.app"
         minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName "1.0"
+        versionCode (System.getenv("VERSION_CODE") ?: "1").toInteger()
+        versionName System.getenv("VERSION_NAME") ?: "1.0"
+    }
+
+    signingConfigs {
+        release {
+            if (hasSigning) {
+                storeFile file(keyStorePath)
+                storePassword keyStorePassword
+                keyAlias keyAlias
+                keyPassword keyPassword
+            }
+        }
     }
 
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (hasSigning) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 

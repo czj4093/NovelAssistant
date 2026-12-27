@@ -33,12 +33,54 @@ jobs:
           echo "$HOME/gradle-dist/gradle-8.7/bin" >> "$GITHUB_PATH"
           "$HOME/gradle-dist/gradle-8.7/bin/gradle" --version
 
+      # 从 Secrets 还原签名密钥库；未配置时退回 debug 包，保证主干始终可构建
+      - name: Prepare signing key
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          set -e
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "未配置 KEYSTORE_BASE64，本次退化为 debug 包"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "密钥库大小: $(stat -c%s "$RUNNER_TEMP/release.jks") 字节"
+          {
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks"
+            echo "KEYSTORE_PASSWORD=novelassistant2026"
+            echo "KEY_ALIAS=novelassistant"
+            echo "KEY_PASSWORD=novelassistant2026"
+            echo "VERSION_CODE=${{ github.run_number }}"
+            echo "VERSION_NAME=1.0.${{ github.run_number }}"
+          } >> "$GITHUB_ENV"
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+
+      - name: Build release APK
+        if: steps.signing.outputs.enabled == 'true'
+        run: gradle assembleRelease --no-daemon --stacktrace
+
       - name: Build debug APK
+        if: steps.signing.outputs.enabled != 'true'
         run: gradle assembleDebug --no-daemon --stacktrace
+
+      # 打印签名证书指纹，便于和本地密钥库比对是否同一个 key
+      - name: Verify APK signature
+        if: steps.signing.outputs.enabled == 'true'
+        run: |
+          set -e
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -n1)
+          echo "APK: $APK"
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n1)
+          "$APKSIGNER" verify --print-certs "$APK"
+          "$APKSIGNER" verify -v "$APK" | head -n 12
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: NovelAssistant-debug
-          path: app/build/outputs/apk/debug/*.apk
+          name: NovelAssistant-apk
+          path: |
+            app/build/outputs/apk/release/*.apk
+            app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
