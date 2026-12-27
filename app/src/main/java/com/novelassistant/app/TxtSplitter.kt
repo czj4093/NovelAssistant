@@ -1,18 +1,19 @@
 package com.novelassistant.app
 
 /**
- * 小说文本拆分核心逻辑。
+ * 小说文本处理核心逻辑。
  *
- * 1. 按「第X章 / 第X回 / 第X节 / Chapter N」识别章节，识别不到时整篇当一章。
- * 2. 单章超过字数上限时按段落切分；段落本身超长才按句子切分。
- * 3. 切分后若某段结尾不是句子结束标点，视为错误分段，与下一段合并。
+ * 处理顺序（重要）：
+ * 1. 段落合并：先把被硬换行打断的文本接回成完整段落，不插入任何分隔符。
+ * 2. 章节切分：按「第X章 / 第X回 / 第X节 / Chapter N」识别标题，识别不到时整篇当一章。
+ * 3. 超长拆分：单章超过字数上限时按段落切分；段落本身超长才按句子切分。
  *
- * 章节标题作为独立字段保存，不参与切分与合并，不会被误改。
+ * 章节标题作为独立字段保存，不参与合并与切分，不会被误改。
  */
 object TxtSplitter {
 
     /** 默认单段最大字数，可被调用方覆盖。 */
-    private const val DEFAULT_MAX = 2000
+    private const val DEFAULT_MAX = 2500
 
     /** 至少保留本次可用空间的 60%，避免切得过碎。 */
     private const val MIN_KEEP_RATIO_NUM = 6
@@ -40,7 +41,89 @@ object TxtSplitter {
 
     private fun isChapterTitle(line: String): Boolean = chapterRegex.matches(line)
 
-    /** 把全文拆成章节；识别不到章节标题时，整篇作为一章。 */
+    /** 判定一段文字是否以句子结束标点收尾（会跳过结尾的引号、括号）。 */
+    fun isSentenceEnd(value: CharSequence): Boolean {
+        var index = value.length - 1
+
+        while (index >= 0 && value[index].isWhitespace()) {
+            index--
+        }
+        if (index < 0) return false
+
+        while (index >= 0 && closingChars.contains(value[index])) {
+            index--
+        }
+        if (index < 0) return false
+
+        return isSentenceEndChar(value[index])
+    }
+
+    /** 行首是否带缩进：全角空格、制表符或两个半角空格。 */
+    private fun hasIndent(rawLine: String): Boolean {
+        if (rawLine.isEmpty()) return false
+        if (rawLine[0] == '\u3000' || rawLine[0] == '\t') return true
+        return rawLine.length >= 2 && rawLine[0] == ' ' && rawLine[1] == ' '
+    }
+
+    /**
+     * 第一步：段落合并。
+     *
+     * 很多 txt 是按屏幕宽度硬换行的，一行并不是一个段落。这里把续行接回上一段，
+     * 接的时候不加换行符，这样合出来的才是真正的段落。
+     *
+     * 判定规则：
+     * - 空行 → 段落结束
+     * - 章节标题 → 强制段落结束，且标题单独成段，不吞并后面的正文
+     * - 行首有缩进 → 新段落
+     * - 上一段已经以句末标点结尾 → 新段落
+     * - 其余情况 → 视为硬换行续行，直接拼到上一段末尾
+     *
+     * @return 合并后的段落列表，每项不含换行符
+     */
+    fun mergeParagraphs(text: String): List<String> {
+        val rawLines = text.replace("\r\n", "\n").replace('\r', '\n').split("\n")
+        val paragraphs = mutableListOf<String>()
+        val buffer = StringBuilder()
+
+        fun flush() {
+            val value = buffer.toString().trim()
+            if (value.isNotEmpty()) {
+                paragraphs.add(value)
+            }
+            buffer.clear()
+        }
+
+        for (raw in rawLines) {
+            val line = raw.trim()
+            if (line.isEmpty()) {
+                flush()
+                continue
+            }
+
+            if (isChapterTitle(line)) {
+                flush()
+                paragraphs.add(line)
+                continue
+            }
+
+            if (buffer.isEmpty()) {
+                buffer.append(line)
+                continue
+            }
+
+            if (hasIndent(raw) || isSentenceEnd(buffer)) {
+                flush()
+                buffer.append(line)
+            } else {
+                buffer.append(line)
+            }
+        }
+        flush()
+
+        return paragraphs
+    }
+
+    /** 第二步：按章节标题切分。输入应为 mergeParagraphs 合并后的文本。 */
     fun parseChapters(text: String): List<Chapter> {
         val lines = text.replace("\r\n", "\n").split("\n")
         val result = mutableListOf<Chapter>()
@@ -58,12 +141,14 @@ object TxtSplitter {
 
         for (rawLine in lines) {
             val line = rawLine.trim()
-            if (line.isNotEmpty() && isChapterTitle(line)) {
+            if (line.isEmpty()) continue
+
+            if (isChapterTitle(line)) {
                 flush()
                 currentTitle = line
             } else {
                 if (buffer.isNotEmpty()) buffer.append("\n")
-                buffer.append(rawLine)
+                buffer.append(line)
             }
         }
         flush()
@@ -71,26 +156,9 @@ object TxtSplitter {
         return result
     }
 
-    /** 判定一段文字是否以句子结束标点收尾（会跳过结尾的引号、括号）。 */
-    fun isSentenceEnd(value: String): Boolean {
-        var index = value.length - 1
-
-        while (index >= 0 && value[index].isWhitespace()) {
-            index--
-        }
-        if (index < 0) return false
-
-        while (index >= 0 && closingChars.contains(value[index])) {
-            index--
-        }
-        if (index < 0) return false
-
-        return isSentenceEndChar(value[index])
-    }
-
     /**
-     * 把超长章节继续拆分，并对错误分段做合并。
-     * 返回的列表里，每一项的 title 都带上了序号后缀，内容已闭合到句末。
+     * 第三步：把超长章节继续拆分。
+     * 返回的列表里，每一项的 title 都带上了序号后缀。
      */
     fun splitLongChapter(
         chapter: Chapter,
@@ -172,18 +240,17 @@ object TxtSplitter {
             flushChunk()
         }
 
-        // 兜底：同一章节内，段末不是标点就与下一段合并
+        // 兜底：段末不是句末标点，说明是同一句话被切开，直接接回去（不加换行）
         val merged = mutableListOf<String>()
         for (chunk in chunks) {
             if (merged.isNotEmpty()) {
                 val previous = merged[merged.size - 1]
                 if (!isSentenceEnd(previous)) {
-                    val combined = previous + "\n" + chunk
+                    val combined = previous + chunk
                     if (combined.length <= maxChars) {
                         merged[merged.size - 1] = combined
                         continue
                     }
-                    // 合并后会超上限，则不合并，保住字数约束
                 }
             }
             merged.add(chunk)
@@ -217,13 +284,14 @@ object TxtSplitter {
     }
 
     /**
-     * 完整处理流程：拆章节 → 拆超长章节 → 合并错误分段 → 拼回单个文本。
+     * 完整处理流程：段落合并 → 章节切分 → 超长拆分 → 拼回单个文本。
      * 结果仍是「一个文件里按顺序存放全部章节」。
      */
     fun process(text: String, maxChars: Int = DEFAULT_MAX): String {
         val safeMax = if (maxChars <= 0) DEFAULT_MAX else maxChars
 
-        val chapters = parseChapters(text)
+        val paragraphs = mergeParagraphs(text)
+        val chapters = parseChapters(paragraphs.joinToString("\n"))
         val finalList = chapters.flatMap { splitLongChapter(it, safeMax) }
 
         return buildString {
@@ -239,6 +307,8 @@ object TxtSplitter {
     /** 统计处理后共有多少段（含章节序号后缀的段）。 */
     fun countSegments(text: String, maxChars: Int = DEFAULT_MAX): Int {
         val safeMax = if (maxChars <= 0) DEFAULT_MAX else maxChars
-        return parseChapters(text).sumOf { splitLongChapter(it, safeMax).size }
+        val paragraphs = mergeParagraphs(text)
+        return parseChapters(paragraphs.joinToString("\n"))
+            .sumOf { splitLongChapter(it, safeMax).size }
     }
 }
