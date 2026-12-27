@@ -37,15 +37,27 @@ jobs:
       - name: Prepare signing key
         id: signing
         env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          FROM_SECRET: ${{ secrets.KEYSTORE_BASE64 }}
+          FROM_VAR: ${{ vars.KEYSTORE_BASE64 }}
         run: |
           set -e
-          if [ -z "$KEYSTORE_BASE64" ]; then
+          echo "secrets.KEYSTORE_BASE64 长度=${#FROM_SECRET}，vars.KEYSTORE_BASE64 长度=${#FROM_VAR}"
+          echo "::warning::KEYSTORE_BASE64 检测：secret长度=${#FROM_SECRET} variable长度=${#FROM_VAR}"
+
+          KEYSTORE_BASE64_VALUE="$FROM_SECRET"
+          if [ -z "$KEYSTORE_BASE64_VALUE" ] && [ -n "$FROM_VAR" ]; then
+            echo "secret 为空，回退使用 repository variable（建议之后改成 secret）"
+            echo "::warning::已回退使用 vars.KEYSTORE_BASE64，请迁移到 Secrets"
+            KEYSTORE_BASE64_VALUE="$FROM_VAR"
+          fi
+
+          if [ -z "$KEYSTORE_BASE64_VALUE" ]; then
             echo "未配置 KEYSTORE_BASE64，本次退化为 debug 包"
             echo "enabled=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+
+          printf '%s' "$KEYSTORE_BASE64_VALUE" | base64 -d > "$RUNNER_TEMP/release.jks"
           echo "密钥库大小: $(stat -c%s "$RUNNER_TEMP/release.jks") 字节"
           {
             echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks"
