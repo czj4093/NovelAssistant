@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="12dp">
+
+    <TextView
+        android:id="@+id/statusText"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingBottom="8dp"
+        android:text="尚未选择文件"
+        android:textSize="14sp" />
+
+    <EditText
+        android:id="@+id/limitEdit"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:hint="每段最大字数，默认 2000"
+        android:inputType="number"
+        android:text="2000" />
+
+    <Button
+        android:id="@+id/btnOpen"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="选择 TXT 文件" />
+
+    <Button
+        android:id="@+id/btnSplit"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="开始拆分" />
+
+    <Button
+        android:id="@+id/btnOverwrite"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="直接替换原文件" />
+
+    <Button
+        android:id="@+id/btnCopy"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="复制结果" />
+
+    <EditText
+        android:id="@+id/inputText"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="top"
+        android:hint="原文（选择文件后显示，也可直接粘贴文本）"
+        android:inputType="textMultiLine"
+        android:scrollbars="vertical"
+        android:textSize="14sp" />
+
+    <EditText
+        android:id="@+id/outputText"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="top"
+        android:hint="拆分结果预览"
+        android:inputType="textMultiLine"
+        android:scrollbars="vertical"
+        android:textSize="14sp" />
+
+</LinearLayout>
