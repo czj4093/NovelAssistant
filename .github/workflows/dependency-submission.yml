@@ -37,7 +37,7 @@ jobs:
           java-version: '17'
 
       - name: Submit Gradle dependency graph
-        uses: gradle/actions/dependency-submission@v4
+        uses: gradle/actions/dependency-submission@v6
         with:
           # 本仓库不提交 Gradle Wrapper，直接指定发行版版本
           gradle-version: "8.14.3"
