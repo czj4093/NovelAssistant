@@ -27,6 +27,17 @@ object TxtSplitter {
     /** 首个章节标题之前的内容（前言、简介）统一挂在这个标题下。 */
     private const val PREFACE_TITLE = "正文"
 
+    /**
+     * 章节标题行的最大字数。超过这个长度的标题会被阅读器当成正文吞掉、整章从目录里消失，
+     * 所以输出的标题一律压缩到这个长度以内。
+     */
+    private const val MAX_TITLE_CHARS = 19
+
+    /** 标题开头的章号部分，例如「第三十三章」「第 12 回」。 */
+    private val chapterHeadRegex = Regex(
+        """^\s*(第\s*[0-9零一二三四五六七八九十百千万]+\s*[章回节])"""
+    )
+
     /** 真正的章节标题：第X章 / 第X回 / 第X节，作者漏写空格也认。 */
     private val chapterTitleRegex = Regex(
         """^\s*第\s*[0-9零一二三四五六七八九十百千万]+\s*[章回节].*$"""
@@ -128,6 +139,38 @@ object TxtSplitter {
         return value
     }
 
+    /** 标题超出长度上限时截断，末尾用「…」标出被截断的位置。 */
+    fun fitTitle(title: String): String {
+        val value = title.trim()
+        if (value.length <= MAX_TITLE_CHARS) return value
+        return value.substring(0, MAX_TITLE_CHARS - 1) + "…"
+    }
+
+    /** 取标题的章号部分（去掉内部空格），没有章号返回 null。 */
+    private fun chapterHeadOf(title: String): String? {
+        val match = chapterHeadRegex.find(title.trim()) ?: return null
+        return match.groupValues[1].replace(" ", "").replace("\u3000", "")
+    }
+
+    /** 标题是否只剩章号（例如续段的「第三十三章（2）」）。 */
+    private fun isHeadOnlyTitle(title: String): Boolean {
+        val value = baseTitleOf(title)
+        val match = chapterHeadRegex.find(value) ?: return false
+        return value.substring(match.range.last + 1).trim().isEmpty()
+    }
+
+    /**
+     * 续段标题：整段标题加序号后仍在上限内就保留原名字，否则只留章号加序号。
+     * 例如「第十一章 断剑（2）」照旧，「第三十三章 震惊！同场考生竟是出卷人（2）」压成「第三十三章（2）」。
+     */
+    private fun continuationTitle(title: String, index: Int): String {
+        val suffix = "（$index）"
+        val withName = title.trim() + suffix
+        if (withName.length <= MAX_TITLE_CHARS) return withName
+        val head = chapterHeadOf(title) ?: return fitTitle(withName)
+        return "$head$suffix"
+    }
+
     /**
      * 第一步：按行首识别章节，正文保留原始行（含缩进与空行），供后面逐章做段落合并。
      * 第一个标题之前的内容归入「正文」。
@@ -173,18 +216,28 @@ object TxtSplitter {
         val result = mutableListOf<Chapter>()
 
         for (chapter in chapters) {
-            val last = result.lastOrNull()
+            val previous = result.lastOrNull()
             val base = baseTitleOf(chapter.title)
-            if (last != null && base.isNotEmpty() && baseTitleOf(last.title) == base) {
-                val joined = when {
-                    last.content.isBlank() -> chapter.content
-                    chapter.content.isBlank() -> last.content
-                    else -> last.content.trimEnd() + "\n" + chapter.content
-                }
-                result[result.size - 1] = Chapter(last.title, joined)
-            } else {
+            if (previous == null || base.isEmpty()) {
                 result.add(chapter)
+                continue
             }
+            // 同一章的两种写法：名字完全一样，或者一方只剩章号（标题被压缩后的续段）。
+            val previousHead = chapterHeadOf(previous.title)
+            val head = chapterHeadOf(chapter.title)
+            val sameBase = baseTitleOf(previous.title) == base
+            val sameHead = head != null && head == previousHead &&
+                (isHeadOnlyTitle(chapter.title) || isHeadOnlyTitle(previous.title))
+            if (!sameBase && !sameHead) {
+                result.add(chapter)
+                continue
+            }
+            val joined = when {
+                previous.content.isBlank() -> chapter.content
+                chapter.content.isBlank() -> previous.content
+                else -> previous.content.trimEnd() + "\n" + chapter.content
+            }
+            result[result.size - 1] = Chapter(previous.title, joined)
         }
 
         return result
@@ -384,8 +437,8 @@ object TxtSplitter {
         }
 
         return merged.mapIndexed { index, body ->
-            val suffix = if (index == 0) "" else "（${index + 1}）"
-            Chapter("${chapter.title}$suffix", body)
+            val title = if (index == 0) chapter.title else continuationTitle(chapter.title, index + 1)
+            Chapter(title, body)
         }
     }
 
@@ -443,13 +496,13 @@ object TxtSplitter {
         return null
     }
 
-    /** 完整流水：解析原始章节 → 合并相同章节 → 逐章段落合并 → 超长拆分。 */
+    /** 完整流水：解析原始章节 → 合并相同章节 → 逐章段落合并 → 超长拆分 → 标题压缩。 */
     private fun normalize(text: String, safeMax: Int): List<Chapter> {
         return mergeSameChapters(parseRawChapters(text)).flatMap { chapter ->
             val paragraphs = mergeParagraphs(chapter.content)
             val body = paragraphs.joinToString("\n")
             splitLongChapter(Chapter(chapter.title, body), safeMax)
-        }
+        }.map { chapter -> Chapter(fitTitle(chapter.title), chapter.content) }
     }
 
     /**
