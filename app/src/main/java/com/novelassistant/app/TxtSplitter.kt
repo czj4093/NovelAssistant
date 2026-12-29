@@ -38,6 +38,16 @@ object TxtSplitter {
         """^\s*(第\s*[0-9零一二三四五六七八九十百千万]+\s*[章回节])"""
     )
 
+    /** 把标题拆成「章号」和「名字」两段。 */
+    private val titlePartsRegex = Regex(
+        """^(第\s*[0-9零一二三四五六七八九十百千万]+\s*[章回节])\s*(.*)$"""
+    )
+
+    /** 续段标题的标记：章号后面紧跟「（数字）」。 */
+    private val continuationHeadRegex = Regex(
+        """^第\s*[0-9零一二三四五六七八九十百千万]+\s*[章回节]\s*（\d+）"""
+    )
+
     /** 真正的章节标题：第X章 / 第X回 / 第X节，作者漏写空格也认。 */
     private val chapterTitleRegex = Regex(
         """^\s*第\s*[0-9零一二三四五六七八九十百千万]+\s*[章回节].*$"""
@@ -159,14 +169,22 @@ object TxtSplitter {
         return value.substring(match.range.last + 1).trim().isEmpty()
     }
 
+    /** 标题是否带续段标记，例如「第三十三章（2）震惊！……」。 */
+    private fun hasContinuationMark(title: String): Boolean =
+        continuationHeadRegex.containsMatchIn(title.trim())
+
     /**
-     * 续段标题：有章号就只留「章号（序号）」，例如「第三十三章（2）」。
-     * 阅读器显示目录时只保留十来个字，带着长名字的标题会把序号截掉，看起来像两条重复章节。
+     * 续段标题：序号紧跟章号，再接上原来的名字，例如「第三十四章（2）李楚的心魔所在」。
+     * 序号放在前面有两个好处：阅读器目录只显示十来个字时不会把序号截掉；换个卷之后同一个章号也能靠名字区分。
      */
     private fun continuationTitle(title: String, index: Int): String {
         val suffix = "（$index）"
-        val head = chapterHeadOf(title) ?: return fitTitle(title.trim() + suffix)
-        return "$head$suffix"
+        val match = titlePartsRegex.find(title.trim())
+            ?: return fitTitle(title.trim() + suffix)
+        val head = match.groupValues[1].replace(" ", "").replace("\u3000", "")
+        val name = match.groupValues[2].trim()
+        if (name.isEmpty()) return "$head$suffix"
+        return fitTitle("$head$suffix$name")
     }
 
     /**
@@ -225,7 +243,8 @@ object TxtSplitter {
             val head = chapterHeadOf(chapter.title)
             val sameBase = baseTitleOf(previous.title) == base
             val sameHead = head != null && head == previousHead &&
-                (isHeadOnlyTitle(chapter.title) || isHeadOnlyTitle(previous.title))
+                (isHeadOnlyTitle(chapter.title) || isHeadOnlyTitle(previous.title) ||
+                    hasContinuationMark(chapter.title) || hasContinuationMark(previous.title))
             if (!sameBase && !sameHead) {
                 result.add(chapter)
                 continue
