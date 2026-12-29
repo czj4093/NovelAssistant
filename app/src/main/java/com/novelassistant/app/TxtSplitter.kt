@@ -21,9 +21,29 @@ object TxtSplitter {
     private const val MIN_KEEP_RATIO_NUM = 6
     private const val MIN_KEEP_RATIO_DEN = 10
 
-    private val chapterRegex = Regex(
-        """^\s*(第\s*[0-9零一二三四五六七八九十百千万]+\s*[章回节卷部]|Chapter\s+\d+|CHAPTER\s+\d+).*$"""
+    /** 拆分后末段短于这个字数就与上一段重新均分，避免出现几十字的空壳章节。 */
+    private const val MIN_TAIL_CHARS = 300
+
+    /** 首个章节标题之前的内容（前言、简介）统一挂在这个标题下。 */
+    private const val PREFACE_TITLE = "正文"
+
+    /** 真正的章节标题：第X章 / 第X回 / 第X节，作者漏写空格也认。 */
+    private val chapterTitleRegex = Regex(
+        """^\s*第\s*[0-9零一二三四五六七八九十百千万]+\s*[章回节].*$"""
     )
+
+    /**
+     * 卷/部标题只认整行形式（可带很短的名字），不认后面接正文的句子。
+     * 「第三卷呢，我还是会向着……」这类作者的话不会被误当成章节。
+     */
+    private val volumeTitleRegex = Regex(
+        """^\s*第\s*[0-9零一二三四五六七八九十百千万]+\s*[卷部](\s+\S[^，。！？；：、]{0,19})?\s*$"""
+    )
+
+    private val englishChapterRegex = Regex("""^\s*(Chapter|CHAPTER)\s+\d+.*$""")
+
+    /** 标题不可能以这些标点收尾，命中即判定不是标题（多半是正文里的句子）。 */
+    private val titleRejectTails = charArrayOf('。', '，', '、', '；', '：', ',')
 
     /** 上一轮拆分给续段加上的尾缀，例如「（2）」「（12）」。 */
     private val continuationSuffix = Regex("""（\s*\d+\s*）\s*$""")
@@ -44,7 +64,16 @@ object TxtSplitter {
         else -> false
     }
 
-    private fun isChapterTitle(line: String): Boolean = chapterRegex.matches(line)
+    private fun isChapterTitle(line: String): Boolean {
+        val value = line.trim()
+        if (value.isEmpty()) return false
+        // 上一轮写进文件的「正文」占位标题，要认回来，否则每跑一次就多叠一层
+        if (value == PREFACE_TITLE) return true
+        if (value[value.length - 1] in titleRejectTails) return false
+        return chapterTitleRegex.matches(value) ||
+            volumeTitleRegex.matches(value) ||
+            englishChapterRegex.matches(value)
+    }
 
     /** 判定一段文字是否以句子结束标点收尾（会跳过结尾的引号、括号）。 */
     fun isSentenceEnd(value: CharSequence): Boolean {
@@ -88,14 +117,14 @@ object TxtSplitter {
         val lines = text.replace("\r\n", "\n").replace('\r', '\n').split("\n")
         val result = mutableListOf<Chapter>()
 
-        var currentTitle = "正文"
+        var currentTitle = PREFACE_TITLE
         val body = StringBuilder()
 
         fun flush() {
             val value = body.toString().trim()
             // 标题下面没有正文时也要保留标题，否则章节会被悄悄吞掉；
             // 开头的「正文」占位在没有内容时直接丢弃。
-            if (value.isNotBlank() || currentTitle != "正文") {
+            if (value.isNotBlank() || currentTitle != PREFACE_TITLE) {
                 result.add(Chapter(currentTitle, value))
             }
             body.clear()
@@ -300,6 +329,25 @@ object TxtSplitter {
             merged.add(chunk)
         }
 
+        // 末段过短：阅读器和听书会把这种几十字的章节当成空章。
+        // 先把末段和上一段按段落重新均分，两边都不超上限；实在分不了才整段并回去。
+        if (merged.size > 1) {
+            val lastIndex = merged.size - 1
+            if (merged[lastIndex].length < MIN_TAIL_CHARS) {
+                val balanced = rebalanceTail(merged[lastIndex - 1], merged[lastIndex], maxChars)
+                if (balanced != null) {
+                    merged[lastIndex - 1] = balanced.first
+                    merged[lastIndex] = balanced.second
+                } else {
+                    val combined = merged[lastIndex - 1] + "\n" + merged[lastIndex]
+                    if (combined.length <= maxChars + MIN_TAIL_CHARS) {
+                        merged[lastIndex - 1] = combined
+                        merged.removeAt(lastIndex)
+                    }
+                }
+            }
+        }
+
         if (merged.size <= 1) {
             return listOf(chapter)
         }
@@ -308,6 +356,43 @@ object TxtSplitter {
             val suffix = if (index == 0) "" else "（${index + 1}）"
             Chapter("${chapter.title}$suffix", body)
         }
+    }
+
+    /**
+     * 末尾两段重新均分：把两段按段落拼起来，在接近一半的位置切开，
+     * 保证两边都不超过上限，也不会留下几十字的短章。
+     * 分不了（段落太少、总长超过两倍上限、切点压不住）就返回 null。
+     */
+    private fun rebalanceTail(previous: String, last: String, maxChars: Int): Pair<String, String>? {
+        val paragraphs = (previous.split("\n") + last.split("\n"))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        if (paragraphs.size < 2) return null
+
+        val total = paragraphs.sumOf { it.length } + paragraphs.size - 1
+        if (total > maxChars * 2) return null
+
+        val half = total / 2
+        var bestIndex = -1
+        var bestGap = Int.MAX_VALUE
+        var cumulative = 0
+
+        for (index in 1 until paragraphs.size) {
+            cumulative += paragraphs[index - 1].length + 1
+            val gap = kotlin.math.abs(cumulative - half)
+            if (gap < bestGap) {
+                bestGap = gap
+                bestIndex = index
+            }
+        }
+        if (bestIndex <= 0) return null
+
+        val first = paragraphs.subList(0, bestIndex).joinToString("\n")
+        val second = paragraphs.subList(bestIndex, paragraphs.size).joinToString("\n")
+        if (first.length > maxChars || second.length > maxChars) return null
+        if (first.length < MIN_TAIL_CHARS / 2 || second.length < MIN_TAIL_CHARS / 2) return null
+
+        return first to second
     }
 
     /** 在 [start, hardEnd) 内从后往前找句子结束标点，返回断开位置。 */
