@@ -160,14 +160,12 @@ object TxtSplitter {
     }
 
     /**
-     * 续段标题：整段标题加序号后仍在上限内就保留原名字，否则只留章号加序号。
-     * 例如「第十一章 断剑（2）」照旧，「第三十三章 震惊！同场考生竟是出卷人（2）」压成「第三十三章（2）」。
+     * 续段标题：有章号就只留「章号（序号）」，例如「第三十三章（2）」。
+     * 阅读器显示目录时只保留十来个字，带着长名字的标题会把序号截掉，看起来像两条重复章节。
      */
     private fun continuationTitle(title: String, index: Int): String {
         val suffix = "（$index）"
-        val withName = title.trim() + suffix
-        if (withName.length <= MAX_TITLE_CHARS) return withName
-        val head = chapterHeadOf(title) ?: return fitTitle(withName)
+        val head = chapterHeadOf(title) ?: return fitTitle(title.trim() + suffix)
         return "$head$suffix"
     }
 
