@@ -67,4 +67,13 @@
         android:scrollbars="vertical"
         android:textSize="14sp" />
 
+    <TextView
+        android:id="@+id/versionText"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingTop="6dp"
+        android:text="版本"
+        android:textColor="@android:color/darker_gray"
+        android:textSize="12sp" />
+
 </LinearLayout>

@@ -45,6 +45,9 @@ object TxtSplitter {
     /** 标题不可能以这些标点收尾，命中即判定不是标题（多半是正文里的句子）。 */
     private val titleRejectTails = charArrayOf('。', '，', '、', '；', '：', ',')
 
+    /** 行首这些符号挡住时，阅读器仍可能把后面的「第X回…」当成章节，需要对正文再拦一道。 */
+    private val leadingNoise = "“”\"'‘’「」『』—－-…·、, " + '\u3000'
+
     /** 上一轮拆分给续段加上的尾缀，例如「（2）」「（12）」。 */
     private val continuationSuffix = Regex("""（\s*\d+\s*）\s*$""")
 
@@ -97,6 +100,22 @@ object TxtSplitter {
         if (rawLine.isEmpty()) return false
         if (rawLine[0] == '\u3000' || rawLine[0] == '\t') return true
         return rawLine.length >= 2 && rawLine[0] == ' ' && rawLine[1] == ' '
+    }
+
+    /**
+     * 正文段落是否长得像章节标题（行首可能带引号、破折号等）。
+     * 阅读器认章节时往往比本工具宽松，正文里「“第一回合，东！”」这类对白会被它切成章。
+     */
+    private fun looksLikeChapterLine(paragraph: String): Boolean {
+        var start = 0
+        while (start < paragraph.length && leadingNoise.indexOf(paragraph[start]) >= 0) {
+            start++
+        }
+        val value = paragraph.substring(start).trim()
+        if (value.isEmpty()) return false
+        return chapterTitleRegex.matches(value) ||
+            volumeTitleRegex.matches(value) ||
+            englishChapterRegex.matches(value)
     }
 
     /** 去掉标题尾部的「（数字）」后缀，反复剥离以处理「（2）（2）」这种嵌套。 */
@@ -226,7 +245,19 @@ object TxtSplitter {
         }
         flush()
 
-        return paragraphs
+        // 正文里以「第X回 / 第X章 …」开头的段落（对白居多，如“第一回合，东！”）
+        // 会被阅读器当成新章节切出去，这里直接接回上一段末尾，正文不再产生假章节。
+        val guarded = mutableListOf<String>()
+        for (paragraph in paragraphs) {
+            val last = guarded.lastOrNull()
+            if (last != null && looksLikeChapterLine(paragraph)) {
+                guarded[guarded.size - 1] = last + paragraph
+            } else {
+                guarded.add(paragraph)
+            }
+        }
+
+        return guarded
     }
 
     /**

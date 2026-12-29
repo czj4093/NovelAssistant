@@ -58,6 +58,7 @@ class MainActivity : Activity() {
         statusText = findViewById(R.id.statusText)
 
         statusText.text = "尚未选择文件"
+        findViewById<TextView>(R.id.versionText).text = buildVersionText()
 
         findViewById<Button>(R.id.btnOpen).setOnClickListener {
             chooseFile()
@@ -288,6 +289,21 @@ class MainActivity : Activity() {
     private fun buildStatusLine(name: String, chars: Int, encoding: String): String {
         val fileName = if (name.isBlank()) "（未命名）" else name
         return "文件：$fileName\n字数：$chars ｜ 编码：$encoding"
+    }
+
+    /** 界面底部显示当前安装包版本，方便确认装的是不是最新一次构建。 */
+    private fun buildVersionText(): String {
+        return try {
+            val info = packageManager.getPackageInfo(packageName, 0)
+            val versionCode = if (android.os.Build.VERSION.SDK_INT >= 28) {
+                info.longVersionCode.toString()
+            } else {
+                info.versionCode.toString()
+            }
+            "版本 ${info.versionName}（build $versionCode）"
+        } catch (e: Exception) {
+            "版本未知"
+        }
     }
 
     private fun queryFileName(uri: Uri): String {
