@@ -3,17 +3,19 @@ package com.novelassistant.app
 /**
  * 小说文本处理核心逻辑。
  *
- * 处理顺序（重要）：
- * 1. 段落合并：先把被硬换行打断的文本接回成完整段落，不插入任何分隔符。
- * 2. 章节切分：按「第X章 / 第X回 / 第X节 / Chapter N」识别标题，识别不到时整篇当一章。
- * 3. 超长拆分：单章超过字数上限时按段落切分；段落本身超长才按句子切分。
+ * 处理顺序（重要，不能调换）：
+ * 1. 解析原始章节：按行首「第X章 / 第X回 / 第X节 / Chapter N」切出章节，正文保留原始行。
+ * 2. 合并相同章节：上一轮拆分可能留下「第九十一章 xxx（2）」这类续段标题，
+ *    去掉尾部「（数字）」后与前一章同名，先归并回一章，保证反复运行结果幂等。
+ * 3. 段落合并：逐章把被硬换行打断的正文接回成完整段落，接的时候不插换行。
+ * 4. 超长拆分：单章超过字数上限时按段落切分；段落本身超长才按句子切分。
  *
- * 章节标题作为独立字段保存，不参与合并与切分，不会被误改。
+ * 章节标题作为独立字段保存，不参与段落合并与超长切分，不会被误改。
  */
 object TxtSplitter {
 
     /** 默认单段最大字数，可被调用方覆盖。 */
-    private const val DEFAULT_MAX = 2500
+    private const val DEFAULT_MAX = 1500
 
     /** 至少保留本次可用空间的 60%，避免切得过碎。 */
     private const val MIN_KEEP_RATIO_NUM = 6
@@ -22,6 +24,9 @@ object TxtSplitter {
     private val chapterRegex = Regex(
         """^\s*(第\s*[0-9零一二三四五六七八九十百千万]+\s*[章回节卷部]|Chapter\s+\d+|CHAPTER\s+\d+).*$"""
     )
+
+    /** 上一轮拆分给续段加上的尾缀，例如「（2）」「（12）」。 */
+    private val continuationSuffix = Regex("""（\s*\d+\s*）\s*$""")
 
     /** 结尾紧跟这些符号时，仍视为句末（例如：……"）。 */
     private val closingChars = setOf(
@@ -65,8 +70,80 @@ object TxtSplitter {
         return rawLine.length >= 2 && rawLine[0] == ' ' && rawLine[1] == ' '
     }
 
+    /** 去掉标题尾部的「（数字）」后缀，反复剥离以处理「（2）（2）」这种嵌套。 */
+    fun baseTitleOf(title: String): String {
+        var value = title.trim()
+        while (true) {
+            val match = continuationSuffix.find(value) ?: break
+            value = value.substring(0, match.range.first).trim()
+        }
+        return value
+    }
+
     /**
-     * 第一步：段落合并。
+     * 第一步：按行首识别章节，正文保留原始行（含缩进与空行），供后面逐章做段落合并。
+     * 第一个标题之前的内容归入「正文」。
+     */
+    fun parseRawChapters(text: String): List<Chapter> {
+        val lines = text.replace("\r\n", "\n").replace('\r', '\n').split("\n")
+        val result = mutableListOf<Chapter>()
+
+        var currentTitle = "正文"
+        val body = StringBuilder()
+
+        fun flush() {
+            val value = body.toString().trim()
+            // 标题下面没有正文时也要保留标题，否则章节会被悄悄吞掉；
+            // 开头的「正文」占位在没有内容时直接丢弃。
+            if (value.isNotBlank() || currentTitle != "正文") {
+                result.add(Chapter(currentTitle, value))
+            }
+            body.clear()
+        }
+
+        for (rawLine in lines) {
+            if (isChapterTitle(rawLine.trim())) {
+                flush()
+                currentTitle = rawLine.trim()
+                continue
+            }
+            if (body.isNotEmpty()) body.append("\n")
+            body.append(rawLine)
+        }
+        flush()
+
+        return result
+    }
+
+    /**
+     * 第二步：合并相同章节。
+     *
+     * 只合并相邻章节：去掉后缀后标题完全相同才视为同一章，内容按出现顺序拼接，标题取第一个。
+     * 基准标题不同的章节原样保留，避免误合原书中名字相近的独立章节。
+     */
+    fun mergeSameChapters(chapters: List<Chapter>): List<Chapter> {
+        val result = mutableListOf<Chapter>()
+
+        for (chapter in chapters) {
+            val last = result.lastOrNull()
+            val base = baseTitleOf(chapter.title)
+            if (last != null && base.isNotEmpty() && baseTitleOf(last.title) == base) {
+                val joined = when {
+                    last.content.isBlank() -> chapter.content
+                    chapter.content.isBlank() -> last.content
+                    else -> last.content.trimEnd() + "\n" + chapter.content
+                }
+                result[result.size - 1] = Chapter(last.title, joined)
+            } else {
+                result.add(chapter)
+            }
+        }
+
+        return result
+    }
+
+    /**
+     * 第三步：段落合并。
      *
      * 很多 txt 是按屏幕宽度硬换行的，一行并不是一个段落。这里把续行接回上一段，
      * 接的时候不加换行符，这样合出来的才是真正的段落。
@@ -123,41 +200,8 @@ object TxtSplitter {
         return paragraphs
     }
 
-    /** 第二步：按章节标题切分。输入应为 mergeParagraphs 合并后的文本。 */
-    fun parseChapters(text: String): List<Chapter> {
-        val lines = text.replace("\r\n", "\n").split("\n")
-        val result = mutableListOf<Chapter>()
-
-        var currentTitle = "正文"
-        val buffer = StringBuilder()
-
-        fun flush() {
-            val body = buffer.toString().trim()
-            if (body.isNotEmpty()) {
-                result.add(Chapter(currentTitle, body))
-            }
-            buffer.clear()
-        }
-
-        for (rawLine in lines) {
-            val line = rawLine.trim()
-            if (line.isEmpty()) continue
-
-            if (isChapterTitle(line)) {
-                flush()
-                currentTitle = line
-            } else {
-                if (buffer.isNotEmpty()) buffer.append("\n")
-                buffer.append(line)
-            }
-        }
-        flush()
-
-        return result
-    }
-
     /**
-     * 第三步：把超长章节继续拆分。
+     * 第四步：把超长章节继续拆分。
      * 返回的列表里，每一项的 title 都带上了序号后缀。
      */
     fun splitLongChapter(
@@ -283,16 +327,21 @@ object TxtSplitter {
         return null
     }
 
+    /** 完整流水：解析原始章节 → 合并相同章节 → 逐章段落合并 → 超长拆分。 */
+    private fun normalize(text: String, safeMax: Int): List<Chapter> {
+        return mergeSameChapters(parseRawChapters(text)).flatMap { chapter ->
+            val paragraphs = mergeParagraphs(chapter.content)
+            val body = paragraphs.joinToString("\n")
+            splitLongChapter(Chapter(chapter.title, body), safeMax)
+        }
+    }
+
     /**
-     * 完整处理流程：段落合并 → 章节切分 → 超长拆分 → 拼回单个文本。
-     * 结果仍是「一个文件里按顺序存放全部章节」。
+     * 完整处理流程，结果仍是「一个文件里按顺序存放全部章节」。
      */
     fun process(text: String, maxChars: Int = DEFAULT_MAX): String {
         val safeMax = if (maxChars <= 0) DEFAULT_MAX else maxChars
-
-        val paragraphs = mergeParagraphs(text)
-        val chapters = parseChapters(paragraphs.joinToString("\n"))
-        val finalList = chapters.flatMap { splitLongChapter(it, safeMax) }
+        val finalList = normalize(text, safeMax)
 
         return buildString {
             for ((index, chapter) in finalList.withIndex()) {
@@ -307,8 +356,6 @@ object TxtSplitter {
     /** 统计处理后共有多少段（含章节序号后缀的段）。 */
     fun countSegments(text: String, maxChars: Int = DEFAULT_MAX): Int {
         val safeMax = if (maxChars <= 0) DEFAULT_MAX else maxChars
-        val paragraphs = mergeParagraphs(text)
-        return parseChapters(paragraphs.joinToString("\n"))
-            .sumOf { splitLongChapter(it, safeMax).size }
+        return normalize(text, safeMax).size
     }
 }

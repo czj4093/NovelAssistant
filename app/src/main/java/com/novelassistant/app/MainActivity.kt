@@ -25,7 +25,7 @@ class MainActivity : Activity() {
         private const val REQ_OPEN_DOCUMENT = 1001
 
         /** 每段最大字数默认值，界面可改。 */
-        private const val DEFAULT_LIMIT = 2500
+        private const val DEFAULT_LIMIT = 1500
 
         /** 编辑框预览上限，避免整本小说灌进 EditText 卡死界面。 */
         private const val PREVIEW_LIMIT = 20000

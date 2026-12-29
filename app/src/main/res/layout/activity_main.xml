@@ -17,9 +17,9 @@
         android:id="@+id/limitEdit"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:hint="每段最大字数，默认 2500"
+        android:hint="每段最大字数，默认 1500"
         android:inputType="number"
-        android:text="2500" />
+        android:text="1500" />
 
     <Button
         android:id="@+id/btnOpen"
