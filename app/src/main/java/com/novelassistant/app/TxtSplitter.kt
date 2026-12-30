@@ -120,6 +120,21 @@ object TxtSplitter {
         Regex("""(?m)^\s*(新书|完本|上架|封推|卷末)?感言""")
     )
 
+    /**
+     * 行首就写着感言标记的行。这类行一出现，本章后面剩下的基本都是作者在跟读者说话，
+     * 从这一行删到章末；标记在句子中间的（正文里提一句）不在此列。
+     */
+    private val authorNoteHeadRegexes = listOf(
+        Regex("""^[（(【\[]*\s*请假"""),
+        Regex("""^\s*(迟来的总结|迟到的总结|上架感言|封推感言|卷末总结|新书感言|完本感言|作者的话|说两句)"""),
+        Regex("""^[（(]?\s*[pP][sS][:：、]"""),
+        Regex("""^\s*－{3,}题外话－{3,}"""),
+        Regex("""^\s*(发个单章|单章)"""),
+        Regex("""^\s*你以为是更新"""),
+        Regex("""^\s*兄弟们"""),
+        Regex("""^\s*今天这章一断""")
+    )
+
     /** 标题开头的章号部分，例如「第三十三章」「第 12 回」。 */
     private val chapterHeadRegex = Regex(
         """^\s*(第\s*[0-9零一二三四五六七八九十百千万]+\s*[章回节])"""
@@ -337,6 +352,13 @@ object TxtSplitter {
         return value.isNotEmpty() && symbolOnlyRegex.matches(value)
     }
 
+    /** 这一行是不是行首就写着感言标记（并且不是一句对白）。 */
+    private fun isNoteHead(line: String): Boolean {
+        val value = line.trim()
+        if (value.isEmpty() || value.contains('“') || value.contains('”')) return false
+        return authorNoteHeadRegexes.any { it.containsMatchIn(value) }
+    }
+
     /** 感言起点在这一行里的位置，没有标记返回 -1。 */
     private fun authorNoteStart(line: String): Int {
         var best = -1
@@ -356,7 +378,20 @@ object TxtSplitter {
      * - 感言从起点标记删到所在段落末尾；起点那句如果前半截是正文，前半截保留。
      */
     private fun filterNoiseLines(body: String): String {
-        val lines = body.split("\n")
+        val allLines = body.split("\n")
+        // 行首感言标记之后，本章剩下的全是作者的话：从标记行删到章末
+        var cutAt = -1
+        for (i in allLines.indices) {
+            if (!isNoteHead(allLines[i])) continue
+            val rest = allLines.subList(i, allLines.size)
+            val tail = rest.sumOf { it.trim().length }
+            if (tail < 30) continue
+            // 后面还有对白说明正文没完，宁可不删也不能吃掉正文
+            if (rest.any { it.contains('“') || it.contains('”') }) continue
+            cutAt = i
+            break
+        }
+        val lines = if (cutAt > 0) allLines.subList(0, cutAt) else if (cutAt == 0) emptyList() else allLines
         val out = StringBuilder()
         var index = 0
 
