@@ -4,6 +4,8 @@ package com.novelassistant.app
  * 小说文本处理核心逻辑。
  *
  * 处理顺序（重要，不能调换）：
+ * 0. 过滤广告：先按行删掉书源推广、平台拉票和作者卷末感言，再进入下面的正文处理。
+ *    必须放在段落合并之前，广告行被删干净了，段落合并时才不会把它粘进正文。
  * 1. 解析原始章节：按行首「第X章 / 第X回 / 第X节 / Chapter N」切出章节，正文保留原始行。
  * 2. 合并相同章节：上一轮拆分可能留下「第九十一章 xxx（2）」这类续段标题，
  *    去掉尾部「（数字）」后与前一章同名，先归并回一章，保证反复运行结果幂等。
@@ -32,6 +34,88 @@ object TxtSplitter {
      * 所以输出的标题一律压缩到这个长度以内。
      */
     private const val MAX_TITLE_CHARS = 19
+
+    // ================= 广告与作者感言过滤用的词表 =================
+
+    /** 书源推广广告的固定话术词，命中两个以上才算广告，单中一个多半是正文里的正常用词。 */
+    private val adTalkWords = listOf(
+        "书源", "看书app", "看书软件", "小说软件", "追书", "书城",
+        "无广告", "全本免费", "免费阅读", "更新快", "最新章节",
+        "书荒", "精品小说", "正版小说", "本站",
+        "缓存看书", "离线朗读", "安卓苹果手机", "换源神器", "书友都装"
+    )
+
+    /**
+     * 广告的开场引子。这类推广都靠「广个告 / 推荐下 / 插一句 / 求助下」起头，
+     * 正文段落几乎不可能这样开头，所以命中引子就直接判广告。
+     */
+    private val adLeadWords = listOf(
+        "广个告", "广而告之", "打个广告", "推荐下", "插一句", "求助下", "分享下", "安利下"
+    )
+
+    /**
+     * 广告话术的收尾词。有些书稿里广告和正文挤在同一行，
+     * 广告在这几个词上结束，后面接着的就是正文，需要截断而不是整行删。
+     */
+    private val adTailWords = listOf(
+        "都支持", "离线朗读", "更新快", "投给我的书吧", "书吧", "全本免费", "最新章节"
+    )
+
+    /** 引流渠道词，必须和动作词同时出现才算广告。 */
+    private val adChannelWords = listOf(
+        "公众号", "微信群", "qq群", "企鹅群", "群号", "网址", "域名",
+        "http", "https", "www", ".com", ".net", ".cn", ".cc", ".xyz", ".top",
+        "备用站", "镜像站"
+    )
+
+    /** 引导读者去操作的动作词。 */
+    private val adActionWords = listOf(
+        "关注", "加入", "添加", "下载", "点击", "转发", "收藏本站",
+        "回复", "扫码", "搜索", "长按", "识别二维码"
+    )
+
+    /**
+     * 阅读平台拉票活动的专属词。只收这些活动才用的词，
+     * 「加更 / 打赏 / 月票 / 推荐票 / 催更」不进名单——作者自己的感言里全是它们。
+     */
+    private val adEventWords = listOf(
+        "书票", "偷菜", "书币", "书豆", "领红包", "签到领", "投给我的书", "求书票"
+    )
+
+    /** 整章只剩这些词、又没有一个对白，说明这一章本身就是作者写的感言。 */
+    private val authorNoteWords = listOf(
+        "打赏", "月票", "推荐票", "订阅", "首订", "均订", "加更",
+        "更新", "求票", "书票", "读者", "追读", "评论", "收藏", "感言", "请假"
+    )
+
+    private val adUrlRegex = Regex("""(?i)(https?://|www\.)|[\w-]+\.(com|net|cn|cc|xyz|top)\b""")
+
+    /** 连续五位以上的数字，基本只会是群号、QQ 号这类联系方式。 */
+    private val adLongDigitRegex = Regex("""\d{5,}""")
+
+    /** 「本章完」「（未完待续）」这类过渡行，整行没有信息量。 */
+    private val transitionLineRegex = Regex(
+        """^\s*(本章完|（\s*未完待续\s*）|未完待续|待续|更多精彩.*|敬请期待.*)\s*$"""
+    )
+
+    /** 整行只有符号的分隔线，例如「-----」「***」「★☆★」。 */
+    private val symbolOnlyRegex = Regex(
+        """^[\s\-—－_=*★☆※·…~～#@+|/<>《》()（）【】\[\]{}:：;；,'"“”‘’、。.]+$"""
+    )
+
+    /**
+     * 作者感言的起点标记。命中后从这一处删到所在段落末尾：
+     * 这份书稿里感言和正文之间没有空行，按段落块整块删会把正文一起删掉。
+     */
+    private val authorNoteStartRegexes = listOf(
+        Regex("""(?i)^\s*ps\s*[、.．,，:：]"""),
+        Regex("""请假[一两二三四五]?天"""),
+        Regex("""更新说明"""),
+        Regex("""【重点段落】"""),
+        Regex("""【本章不收费"""),
+        Regex("""上架感言"""),
+        Regex("""打这段字的时候""")
+    )
 
     /** 标题开头的章号部分，例如「第三十三章」「第 12 回」。 */
     private val chapterHeadRegex = Regex(
@@ -185,6 +269,167 @@ object TxtSplitter {
         val name = match.groupValues[2].trim()
         if (name.isEmpty()) return "$head$suffix"
         return fitTitle("$head$suffix$name")
+    }
+
+    // ================= 广告与作者感言过滤 =================
+
+    /** 统计一行里命中了多少个不同的词。 */
+    private fun countDistinctHits(words: List<String>, text: String): Int {
+        var count = 0
+        for (word in words) {
+            if (text.contains(word, ignoreCase = true)) count++
+        }
+        return count
+    }
+
+    /**
+     * 整行是不是广告：书源推广（命中两个话术词）、引流（渠道词 + 动作词）、
+     * 网址、群号这类长数字，或者平台拉票活动的专属词。
+     * 只判整行，句中的片段一律不动。
+     */
+    private fun isAdLine(line: String): Boolean {
+        val value = line.trim()
+        if (value.isEmpty()) return false
+        if (adLeadWords.any { value.startsWith(it) }) return true
+        if (countDistinctHits(adTalkWords, value) >= 2) return true
+        if (countDistinctHits(adChannelWords, value) >= 1 &&
+            countDistinctHits(adActionWords, value) >= 1
+        ) {
+            return true
+        }
+        if (adUrlRegex.containsMatchIn(value)) return true
+        if (adLongDigitRegex.containsMatchIn(value)) return true
+        return countDistinctHits(adEventWords, value) >= 1
+    }
+
+    /** 广告话术后面紧跟的标点，截断时要一起吃掉。 */
+    private val adTailPuncts = setOf('！', '!', '。', '，', ',', '…', '~', '～', '、', '；', ';', ' ')
+
+    /**
+     * 广告在这一行里的结束位置。
+     *
+     * 整行都是广告返回 line.length（整行删）；书稿里广告后面粘着正文时（如
+     * 「…安卓苹果手机都支持大战刚刚沉寂半晌…」），返回正文起点，只删前面的广告部分；
+     * 不是广告返回 -1。
+     */
+    private fun adCutOf(line: String): Int {
+        val value = line.trim()
+        if (value.isEmpty() || !isAdLine(line)) return -1
+        if (value.length <= 24) return line.length
+        for (tail in adTailWords) {
+            val at = line.lastIndexOf(tail)
+            if (at < 0) continue
+            var rest = at + tail.length
+            while (rest < line.length && line[rest] in adTailPuncts) rest++
+            if (rest < line.length) return rest
+        }
+        return line.length
+    }
+
+    private fun isTransitionLine(line: String): Boolean = transitionLineRegex.matches(line.trim())
+
+    /** 整行只有符号，正文里也用它切场景，所以只在紧挨广告时才删。 */
+    private fun isSymbolLine(line: String): Boolean {
+        val value = line.trim()
+        return value.isNotEmpty() && symbolOnlyRegex.matches(value)
+    }
+
+    /** 感言起点在这一行里的位置，没有标记返回 -1。 */
+    private fun authorNoteStart(line: String): Int {
+        var best = -1
+        for (regex in authorNoteStartRegexes) {
+            val match = regex.find(line) ?: continue
+            if (best < 0 || match.range.first < best) best = match.range.first
+        }
+        return best
+    }
+
+    /**
+     * 逐行过滤一章的正文，返回过滤后的文本。
+     *
+     * 规则：
+     * - 广告行、过渡行整行删除，删掉的位置不留空行（上一行和下一行本来就是同一句话的两截）。
+     * - 纯符号分隔行只有在紧挨被删行时才一起删，正文里用来切场景的符号行保留。
+     * - 感言从起点标记删到所在段落末尾；起点那句如果前半截是正文，前半截保留。
+     */
+    private fun filterNoiseLines(body: String): String {
+        val lines = body.split("\n")
+        val out = StringBuilder()
+        var index = 0
+
+        while (index < lines.size) {
+            if (lines[index].isBlank()) {
+                out.append(lines[index]).append("\n")
+                index++
+                continue
+            }
+
+            // 一个段落块：连续的非空行
+            var end = index
+            while (end < lines.size && lines[end].isNotBlank()) end++
+
+            var cutLine = -1
+            var cutPos = -1
+            for (i in index until end) {
+                val pos = authorNoteStart(lines[i])
+                if (pos >= 0) {
+                    cutLine = i
+                    cutPos = pos
+                    break
+                }
+            }
+
+            val limit = if (cutLine >= 0) cutLine else end
+            // null 表示这一行整个删掉；非 null 是该行过滤后要保留的文字
+            val kept = arrayOfNulls<String>(end - index)
+            for (i in index until limit) {
+                val line = lines[i]
+                val cut = adCutOf(line)
+                kept[i - index] = when {
+                    cut < 0 -> if (isTransitionLine(line)) null else line
+                    cut >= line.length -> null
+                    else -> line.substring(cut)
+                }
+            }
+            for (i in index until limit) {
+                if (kept[i - index] == null || !isSymbolLine(lines[i])) continue
+                val nearPrevious = i > index && kept[i - 1 - index] == null
+                val nearNext = i + 1 < limit && kept[i + 1 - index] == null
+                if (nearPrevious || nearNext) kept[i - index] = null
+            }
+            for (i in index until limit) {
+                val value = kept[i - index] ?: continue
+                out.append(value).append("\n")
+            }
+
+            if (cutLine >= 0) {
+                val head = lines[cutLine].substring(0, cutPos).trimEnd()
+                if (head.isNotEmpty()) out.append(head).append("\n")
+            }
+
+            index = end
+        }
+
+        return out.toString()
+    }
+
+    /** 整章都在求票、感谢读者，又一个对白都没有，说明这一章本身就是作者写的感言。 */
+    private fun isAuthorNoteChapter(content: String): Boolean {
+        if (content.contains('“') || content.contains('”')) return false
+        return countDistinctHits(authorNoteWords, content) >= 3
+    }
+
+    /**
+     * 第零步：过滤广告与作者感言。
+     * 过滤后整章不剩内容的（比如整章就是一篇上架感言）连标题一起丢掉。
+     */
+    private fun filterNoise(text: String): String {
+        val cleaned = parseRawChapters(text).mapNotNull { chapter ->
+            val body = filterNoiseLines(chapter.content).trim()
+            if (body.isEmpty() || isAuthorNoteChapter(body)) return@mapNotNull null
+            Chapter(chapter.title, body)
+        }
+        return cleaned.joinToString("\n\n") { chapter -> chapter.title + "\n" + chapter.content }
     }
 
     /**
@@ -513,9 +758,9 @@ object TxtSplitter {
         return null
     }
 
-    /** 完整流水：解析原始章节 → 合并相同章节 → 逐章段落合并 → 超长拆分 → 标题压缩。 */
+    /** 完整流水：过滤广告 → 解析原始章节 → 合并相同章节 → 逐章段落合并 → 超长拆分 → 标题压缩。 */
     private fun normalize(text: String, safeMax: Int): List<Chapter> {
-        return mergeSameChapters(parseRawChapters(text)).flatMap { chapter ->
+        return mergeSameChapters(parseRawChapters(filterNoise(text))).flatMap { chapter ->
             val paragraphs = mergeParagraphs(chapter.content)
             val body = paragraphs.joinToString("\n")
             splitLongChapter(Chapter(chapter.title, body), safeMax)
