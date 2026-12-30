@@ -108,13 +108,16 @@ object TxtSplitter {
      * 这份书稿里感言和正文之间没有空行，按段落块整块删会把正文一起删掉。
      */
     private val authorNoteStartRegexes = listOf(
-        Regex("""(?i)^\s*ps\s*[、.．,，:：]"""),
+        Regex("""(?im)^\s*ps\s*[、.．,，:：]"""),
         Regex("""请假[一两二三四五]?天"""),
         Regex("""更新说明"""),
         Regex("""【重点段落】"""),
         Regex("""【本章不收费"""),
         Regex("""上架感言"""),
-        Regex("""打这段字的时候""")
+        Regex("""打这段字的时候"""),
+        Regex("""(?m)^\s*封推感言"""),
+        Regex("""(?m)^\s*卷末总结"""),
+        Regex("""(?m)^\s*(新书|完本|上架|封推|卷末)?感言""")
     )
 
     /** 标题开头的章号部分，例如「第三十三章」「第 12 回」。 */
@@ -420,15 +423,49 @@ object TxtSplitter {
     }
 
     /**
+     * 感言写太长被拆成几章时，续段章（「第一百零一章（3）」这种）只看得到后半截，
+     * 求票词可能凑不够三个。只要没有对白、还提到读者订阅这类词，就跟着上一篇一起当感言删。
+     */
+    private fun looksLikeAuthorNote(content: String): Boolean {
+        if (content.contains('“') || content.contains('”')) return false
+        return countDistinctHits(authorNoteWords, content) >= 2
+    }
+
+    /**
      * 第零步：过滤广告与作者感言。
-     * 过滤后整章不剩内容的（比如整章就是一篇上架感言）连标题一起丢掉。
+     *
+     * 过滤后整章不剩内容的（比如整章就是一篇上架感言）连标题一起丢掉；
+     * 一篇感言常常横跨几个续段章（带着标题、中间还夹空行），所以这里要连着删，
+     * 直到重新遇到有对白的正文，避免目录里留下「第一百零一章（3）封推感言」这种半截章。
      */
     private fun filterNoise(text: String): String {
-        val cleaned = parseRawChapters(text).mapNotNull { chapter ->
+        val cleaned = mutableListOf<Chapter>()
+        var inAuthorNote = false
+
+        for (chapter in parseRawChapters(text)) {
+            val hasNoteStart = authorNoteStart(chapter.content) >= 0
             val body = filterNoiseLines(chapter.content).trim()
-            if (body.isEmpty() || isAuthorNoteChapter(body)) return@mapNotNull null
-            Chapter(chapter.title, body)
+
+            if (body.isEmpty()) {
+                if (hasNoteStart) inAuthorNote = true
+                continue
+            }
+            if (inAuthorNote) {
+                // 续段章本身也带着「封推感言的部分结束了」这类标记，一律跟着上一篇删
+                if (looksLikeAuthorNote(body) || hasNoteStart) continue
+                inAuthorNote = false
+            }
+            if (hasNoteStart) {
+                // 本章起点之前的正文照常保留，但从这里开始进入感言状态
+                inAuthorNote = true
+                cleaned.add(Chapter(chapter.title, body))
+                continue
+            }
+            if (isAuthorNoteChapter(body)) continue
+
+            cleaned.add(Chapter(chapter.title, body))
         }
+
         return cleaned.joinToString("\n\n") { chapter -> chapter.title + "\n" + chapter.content }
     }
 
