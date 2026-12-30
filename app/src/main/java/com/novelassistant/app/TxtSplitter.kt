@@ -98,10 +98,11 @@ object TxtSplitter {
         """^\s*(本章完|（\s*未完待续\s*）|未完待续|待续|更多精彩.*|敬请期待.*)\s*$"""
     )
 
-    /** 整行只有符号的分隔线，例如「-----」「***」「★☆★」。 */
-    private val symbolOnlyRegex = Regex(
-        """^[\s\-—－_=*★☆※·…~～#@+|/<>《》()（）【】\[\]{}:：;；,'"“”‘’、。.]+$"""
-    )
+    /** [isSymbolLine] 用的字符表，比每个行跑一次正则快一个量级。 */
+    private val symbolCharCodes: BooleanArray = BooleanArray(0x10000).also { table ->
+        val chars = "-—－_=*★☆※·…~～#@+|/<>《》()（）【】[]{}:：;；,'\"“”‘’、。. \t"
+        for (c in chars) table[c.code] = true
+    }
 
     /**
      * 作者感言的起点标记。命中后从这一处删到所在段落末尾：
@@ -292,12 +293,36 @@ object TxtSplitter {
     // ================= 广告与作者感言过滤 =================
 
     /** 统计一行里命中了多少个不同的词。 */
-    private fun countDistinctHits(words: List<String>, text: String): Int {
+    /**
+     * 命中多少个不同的关键词，凑够 [limit] 个就提前返回。
+     *
+     * 原实现用 String.contains(ignoreCase = true)，它逐字符做大小写比较，六十万行下来光这一步
+     * 就吃掉大半时间。关键词绝大多数是中文，大小写对它们没有任何影响，所以中文词走精确匹配，
+     * 只有含英文字母的词才把整行转一次小写再比。
+     */
+    private fun countDistinctHits(words: List<String>, text: String, limit: Int = Int.MAX_VALUE): Int {
         var count = 0
+        var lowering: String? = null
+        var touched = false
         for (word in words) {
-            if (text.contains(word, ignoreCase = true)) count++
+            val hit = if (hasAsciiLetter(word)) {
+                if (!touched) touched = true
+                if (lowering == null) text.lowercase().also { lowering = it }
+                lowering!!.contains(word.lowercase())
+            } else {
+                text.contains(word)
+            }
+            if (hit) {
+                count++
+                if (count >= limit) return count
+            }
         }
         return count
+    }
+
+    private fun hasAsciiLetter(word: String): Boolean {
+        for (c in word) if (c in 'a'..'z' || c in 'A'..'Z') return true
+        return false
     }
 
     /**
@@ -309,15 +334,15 @@ object TxtSplitter {
         val value = line.trim()
         if (value.isEmpty()) return false
         if (adLeadWords.any { value.startsWith(it) }) return true
-        if (countDistinctHits(adTalkWords, value) >= 2) return true
-        if (countDistinctHits(adChannelWords, value) >= 1 &&
-            countDistinctHits(adActionWords, value) >= 1
+        if (countDistinctHits(adTalkWords, value, 2) >= 2) return true
+        if (countDistinctHits(adChannelWords, value, 1) >= 1 &&
+            countDistinctHits(adActionWords, value, 1) >= 1
         ) {
             return true
         }
-        if (adUrlRegex.containsMatchIn(value)) return true
-        if (adLongDigitRegex.containsMatchIn(value)) return true
-        return countDistinctHits(adEventWords, value) >= 1
+        if (hasUrl(value)) return true
+        if (hasLongDigitRun(value)) return true
+        return countDistinctHits(adEventWords, value, 1) >= 1
     }
 
     /** 广告话术后面紧跟的标点，截断时要一起吃掉。 */
@@ -344,23 +369,84 @@ object TxtSplitter {
         return line.length
     }
 
-    private fun isTransitionLine(line: String): Boolean = transitionLineRegex.matches(line.trim())
+    /** 先用首尾字符和前缀粗筛，只有像过渡行的才走正则。 */
+    private fun isTransitionLine(line: String): Boolean {
+        val value = line.trim()
+        if (value.isEmpty()) return false
+        val quick = value[value.length - 1] == '完' ||
+            value[value.length - 1] == '续' ||
+            value[0] == '（' || value[0] == '(' ||
+            value.startsWith("更多精彩") || value.startsWith("敬请期待")
+        if (!quick) return false
+        return transitionLineRegex.matches(value)
+    }
+
+    /** 先按字符粗筛，绝大多数正文行在这里就被排除，不进正则。 */
+    private fun hasUrl(value: String): Boolean {
+        if (value.length < 6) return false
+        if (!value.contains('.')) {
+            var latin = false
+            for (c in value) if (c == 'w' || c == 'W' || c == 'h' || c == 'H') { latin = true; break }
+            if (!latin) return false
+            val low = value.lowercase()
+            if (!low.contains("http") && !low.contains("www")) return false
+        }
+        return adUrlRegex.containsMatchIn(value)
+    }
+
+    /** 连续五位以上数字（群号、QQ 号），逐字符数一遍比正则快。 */
+    private fun hasLongDigitRun(value: String): Boolean {
+        var run = 0
+        for (c in value) {
+            if (c in '0'..'9') {
+                run++
+                if (run >= 5) return true
+            } else {
+                run = 0
+            }
+        }
+        return false
+    }
 
     /** 整行只有符号，正文里也用它切场景，所以只在紧挨广告时才删。 */
     private fun isSymbolLine(line: String): Boolean {
-        val value = line.trim()
-        return value.isNotEmpty() && symbolOnlyRegex.matches(value)
+        if (line.isBlank()) return false
+        for (c in line) {
+            if (c.code >= symbolCharCodes.size || !symbolCharCodes[c.code]) return false
+        }
+        return true
     }
+
+    /** [isNoteHead] 的粗筛词，命中任意一个才值得跑正则。 */
+    private val noteHeadGateWords = listOf(
+        "请假", "总结", "感言", "作者的话", "说两句", "题外话", "单章", "你以为", "兄弟们", "今天这章一断"
+    )
 
     /** 这一行是不是行首就写着感言标记（并且不是一句对白）。 */
     private fun isNoteHead(line: String): Boolean {
         val value = line.trim()
         if (value.isEmpty() || value.contains('“') || value.contains('”')) return false
+        var gate = false
+        for (word in noteHeadGateWords) if (value.contains(word)) { gate = true; break }
+        if (!gate) {
+            gate = mayHaveNoteStart(value)
+        }
+        if (!gate) return false
         return authorNoteHeadRegexes.any { it.containsMatchIn(value) }
+    }
+
+    /** 感言起点必须至少含这些词里的一个，粗筛不过就不用跑十条正则。 */
+    private val noteStartGateWords = listOf("感言", "请假", "重点段落", "本章不收费", "打这段字", "更新说明")
+
+    private fun mayHaveNoteStart(text: String): Boolean {
+        for (word in noteStartGateWords) if (text.contains(word)) return true
+        for (c in text) if (c == 'p' || c == 'P') return true
+        return false
     }
 
     /** 感言起点在这一行里的位置，没有标记返回 -1。 */
     private fun authorNoteStart(line: String): Int {
+        if (!mayHaveNoteStart(line)) return -1
         var best = -1
         for (regex in authorNoteStartRegexes) {
             val match = regex.find(line) ?: continue
@@ -454,7 +540,7 @@ object TxtSplitter {
     /** 整章都在求票、感谢读者，又一个对白都没有，说明这一章本身就是作者写的感言。 */
     private fun isAuthorNoteChapter(content: String): Boolean {
         if (content.contains('“') || content.contains('”')) return false
-        return countDistinctHits(authorNoteWords, content) >= 3
+        return countDistinctHits(authorNoteWords, content, 3) >= 3
     }
 
     /**
@@ -463,7 +549,7 @@ object TxtSplitter {
      */
     private fun looksLikeAuthorNote(content: String): Boolean {
         if (content.contains('“') || content.contains('”')) return false
-        return countDistinctHits(authorNoteWords, content) >= 2
+        return countDistinctHits(authorNoteWords, content, 2) >= 2
     }
 
     /**
@@ -844,15 +930,30 @@ object TxtSplitter {
      */
     fun process(text: String, maxChars: Int = DEFAULT_MAX): String {
         val safeMax = if (maxChars <= 0) DEFAULT_MAX else maxChars
-        val finalList = normalize(text, safeMax)
+        return render(normalize(text, safeMax))
+    }
 
-        return buildString {
-            for ((index, chapter) in finalList.withIndex()) {
-                if (index != 0) append("\n\n")
-                append(chapter.title)
-                append("\n")
-                append(chapter.content)
-            }
+    /** 处理结果：拼接好的全文和段数。 */
+    data class ProcessResult(val text: String, val segments: Int)
+
+    /**
+     * 一次跑完全程，同时给出全文和段数。
+     *
+     * 界面原来是 process() 和 countSegments() 各调一次，等于把整本书从头处理两遍，
+     * 时间直接翻倍。
+     */
+    fun processWithSegments(text: String, maxChars: Int = DEFAULT_MAX): ProcessResult {
+        val safeMax = if (maxChars <= 0) DEFAULT_MAX else maxChars
+        val finalList = normalize(text, safeMax)
+        return ProcessResult(render(finalList), finalList.size)
+    }
+
+    private fun render(chapters: List<Chapter>): String = buildString {
+        for ((index, chapter) in chapters.withIndex()) {
+            if (index != 0) append("\n\n")
+            append(chapter.title)
+            append("\n")
+            append(chapter.content)
         }
     }
 

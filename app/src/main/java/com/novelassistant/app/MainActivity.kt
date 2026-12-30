@@ -170,8 +170,9 @@ class MainActivity : Activity() {
 
         Thread {
             try {
-                val result = TxtSplitter.process(raw, limit)
-                val segments = TxtSplitter.countSegments(raw, limit)
+                val processed = TxtSplitter.processWithSegments(raw, limit)
+                val result = processed.text
+                val segments = processed.segments
                 resultFullText = result
 
                 runOnUiThread {
